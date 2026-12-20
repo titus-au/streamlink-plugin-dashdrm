@@ -6,7 +6,7 @@ import base64
 import queue
 from collections import defaultdict
 from contextlib import suppress
-from typing import List, Self
+from typing import List
 from datetime import timedelta
 
 from streamlink.exceptions import PluginError, FatalPluginError
