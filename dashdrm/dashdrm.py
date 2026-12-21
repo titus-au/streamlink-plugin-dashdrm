@@ -665,6 +665,11 @@ class DASHStreamDRM(DASHStream):
 
     __shortname__ = "dashdrm"
 
+    # FFmpeg's decryption_key input option is supported by these demuxers/containers
+    FFMPEG_SUPPORTED_DECRYPTION_MIME_SUBTYPES = {
+        "mp4",
+    }
+
     @staticmethod
     def parse_mpd(session, manifest: str, mpd_params: Mapping[str, Any]) -> MPD:
         node = parse_xml(manifest, ignore_ns=True)
@@ -730,17 +735,31 @@ class DASHStreamDRM(DASHStream):
 
         # Search for suitable video and audio representations
         for aset in period_selection.adaptationSets:
-            if aset.contentProtections:
+            aset_encrypted = bool(aset.contentProtections)
+            if aset_encrypted:
                 if not session.options.get("decryption-key"):
                     raise PluginError(f"{source} is protected by DRM but no key given")
                 else:
                     log.debug(f"{source} is protected by DRM")
             for rep in aset.representations:
+                rep_encrypted = aset_encrypted or bool(rep.contentProtections)
                 if rep.contentProtections:
                     if not session.options.get("decryption-key"):
                         raise PluginError(f"{source} is protected by DRM but no key given")
                     else:
                         log.debug(f"{source} is protected by DRM")
+
+                if rep_encrypted:
+                    mime_subtype = rep.mimeType.partition("/")[2].lower()
+                    if mime_subtype not in cls.FFMPEG_SUPPORTED_DECRYPTION_MIME_SUBTYPES:
+                        log.debug(
+                            "Ignoring encrypted representation %s (%s): "
+                            "FFmpeg does not support decryption of this container format",
+                            rep.ident,
+                            rep.mimeType,
+                        )
+                        continue
+
                 if rep.mimeType.startswith("video"):
                     video.append(rep)
                 elif rep.mimeType.startswith("audio"):  # pragma: no branch
