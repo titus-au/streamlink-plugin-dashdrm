@@ -959,6 +959,16 @@ class DASHStreamDRM(DASHStream):
         return request.content
 
     @staticmethod
+    def _ffmpeg_language(lang: str | None) -> str | None:
+        """The ISO 639-2 code for FFmpeg, whose mpegts muxer leaves out other codes."""
+        if not lang:
+            return lang
+        with suppress(LookupError):
+            language = Language.get(lang.split("-")[0])
+            return language.bibliographic or language.alpha3
+        return lang
+
+    @staticmethod
     def _extract_kid(data: bytes) -> str | None:
         tenc = b"tenc"
 
@@ -1028,7 +1038,7 @@ class DASHStreamDRM(DASHStream):
                 log.debug(f"Opening DASH reader for: {rep_audio.ident!r} - {rep_audio.mimeType}")
                 audio.open()
                 fds.append(audio)
-                metadata["s:a:{0}".format(i)] = ["language={0}".format(rep_audio.lang), "title=\"{0}\"".format(rep_audio.lang)]
+                metadata["s:a:{0}".format(i)] = ["language={0}".format(self._ffmpeg_language(rep_audio.lang)), "title=\"{0}\"".format(rep_audio.lang)]
             maps.extend(f"{i}:a" for i in range(next_map, next_map + len(rep_audios)))
             next_map = len(rep_audios) + 1
 
@@ -1041,7 +1051,7 @@ class DASHStreamDRM(DASHStream):
                 log.debug(f"Opening DASH reader for: {rep_subtitle.ident!r} - {rep_subtitle.mimeType}")
                 subtitle.open()
                 fds.append(subtitle)
-                metadata["s:s:{0}".format(_)] = ["language={0}".format(rep_subtitle.lang), "title=\"{0}\"".format(rep_subtitle.lang)]
+                metadata["s:s:{0}".format(_)] = ["language={0}".format(self._ffmpeg_language(rep_subtitle.lang)), "title=\"{0}\"".format(rep_subtitle.lang)]
             maps.extend(f"{_}:s" for _ in range(next_map, next_map + len(rep_subtitles)))
 
         keys = self._resolve_decryption_keys(fds)
