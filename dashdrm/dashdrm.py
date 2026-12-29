@@ -3,7 +3,7 @@ from __future__ import annotations
 import itertools
 from collections import defaultdict
 from contextlib import suppress
-from typing import TYPE_CHECKING, Any, List
+from typing import TYPE_CHECKING, Any, ClassVar, List
 
 
 from streamlink.exceptions import PluginError, FatalPluginError
@@ -674,14 +674,15 @@ class DASHStreamDRM(DASHStream):
         self.subtitles_representations = subtitles_representations
 
     __shortname__ = "dashdrm"
+    __parser__: ClassVar[type[MPD]] = MPD
 
     # FFmpeg's decryption_key input option is supported by these demuxers/containers
     FFMPEG_SUPPORTED_DECRYPTION_MIME_SUBTYPES = {
         "mp4",
     }
 
-    @staticmethod
-    def parse_mpd(session, manifest: str, mpd_params: Mapping[str, Any]) -> MPD:
+    @classmethod
+    def parse_mpd(cls,session, manifest: str, mpd_params: Mapping[str, Any]) -> MPD:
         node = parse_xml(manifest, ignore_ns=True)
         if session.options.get("ignore-location"):
             location = node.find('Location')
@@ -689,7 +690,7 @@ class DASHStreamDRM(DASHStream):
                 log.warning('Found Location tag: %s', location.text)
                 parent = location.getparent()
                 parent.remove(location)
-        return MPD(node, **mpd_params)
+        return cls.__parser__(node, **mpd_params)
 
     @classmethod
     def parse_manifest(
