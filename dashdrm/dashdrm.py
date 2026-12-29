@@ -1,16 +1,37 @@
 from __future__ import annotations
 
-import re
 import itertools
-import base64
-import queue
 from collections import defaultdict
 from contextlib import suppress
-from typing import List
-from datetime import timedelta
+from typing import TYPE_CHECKING, Any, List
+
 
 from streamlink.exceptions import PluginError, FatalPluginError
+from streamlink.logger import getLogger
+from streamlink.stream.dash.manifest import MPD
+from streamlink.stream.ffmpegmux import FFMPEGMuxer
+from streamlink.utils.l10n import Language
+from streamlink.utils.parse import parse_xml
+from streamlink.utils.times import now, fromtimestamp
+
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+
+    from streamlink.session import Streamlink
+    from streamlink.stream.dash.manifest import Representation
+    from streamlink.stream.dash.segment import DASHSegment
+
+
+import re
+import base64
+import queue
+from datetime import timedelta
+
+
 from streamlink.plugin import pluginmatcher, pluginargument
+from streamlink.plugins.dash import MPEGDASH
 from streamlink.plugin.plugin import (HIGH_PRIORITY,
                                         parse_params,
                                         stream_weight)
@@ -18,19 +39,8 @@ from streamlink.stream.dash import (DASHStream,
                                     DASHStreamWorker,
                                     DASHStreamWriter,
                                     DASHStreamReader)
-from streamlink.stream.dash.manifest import MPD, Representation
-from streamlink.stream.dash.segment import DASHSegment
-from streamlink.stream.ffmpegmux import FFMPEGMuxer
 from streamlink.utils.url import update_scheme
-from streamlink.session import Streamlink
-from streamlink.utils.l10n import Language
-from streamlink.utils.times import fromtimestamp, now
-from streamlink.logger import getLogger
-from streamlink.plugins.dash import MPEGDASH
 
-from streamlink.utils.parse import parse_xml
-from typing import Any
-from collections.abc import Mapping
 
 period_sync_queue = queue.Queue()
 rep_sync_queue = queue.Queue()
