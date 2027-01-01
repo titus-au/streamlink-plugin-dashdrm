@@ -1,16 +1,37 @@
 from __future__ import annotations
 
-import re
 import itertools
-import base64
-import queue
 from collections import defaultdict
 from contextlib import suppress
-from typing import List, Self
-from datetime import timedelta
+from typing import TYPE_CHECKING, Any, ClassVar, List
+
 
 from streamlink.exceptions import PluginError, FatalPluginError
+from streamlink.logger import getLogger
+from streamlink.stream.dash.manifest import MPD
+from streamlink.stream.ffmpegmux import FFMPEGMuxer
+from streamlink.utils.l10n import Language
+from streamlink.utils.parse import parse_xml
+from streamlink.utils.times import now, fromtimestamp
+
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+
+    from streamlink.session import Streamlink
+    from streamlink.stream.dash.manifest import Representation
+    from streamlink.stream.dash.segment import DASHSegment
+
+
+import re
+import base64
+import queue
+from datetime import timedelta
+
+
 from streamlink.plugin import pluginmatcher, pluginargument
+from streamlink.plugins.dash import MPEGDASH
 from streamlink.plugin.plugin import (HIGH_PRIORITY,
                                         parse_params,
                                         stream_weight)
@@ -18,19 +39,8 @@ from streamlink.stream.dash import (DASHStream,
                                     DASHStreamWorker,
                                     DASHStreamWriter,
                                     DASHStreamReader)
-from streamlink.stream.dash.manifest import MPD, Representation
-from streamlink.stream.dash.segment import DASHSegment
-from streamlink.stream.ffmpegmux import FFMPEGMuxer
 from streamlink.utils.url import update_scheme
-from streamlink.session import Streamlink
-from streamlink.utils.l10n import Language
-from streamlink.utils.times import fromtimestamp, now
-from streamlink.logger import getLogger
-from streamlink.plugins.dash import MPEGDASH
 
-from streamlink.utils.parse import parse_xml
-from typing import Any
-from collections.abc import Mapping
 
 period_sync_queue = queue.Queue()
 rep_sync_queue = queue.Queue()
@@ -672,9 +682,15 @@ class DASHStreamDRM(DASHStream):
         self.subtitles_representations = subtitles_representations
 
     __shortname__ = "dashdrm"
+    __parser__: ClassVar[type[MPD]] = MPD
 
-    @staticmethod
-    def parse_mpd(session, manifest: str, mpd_params: Mapping[str, Any]) -> MPD:
+    # FFmpeg's decryption_key input option is supported by these demuxers/containers
+    FFMPEG_SUPPORTED_DECRYPTION_MIME_SUBTYPES = {
+        "mp4",
+    }
+
+    @classmethod
+    def parse_mpd(cls,session, manifest: str, mpd_params: Mapping[str, Any]) -> MPD:
         node = parse_xml(manifest, ignore_ns=True)
         if session.options.get("ignore-location"):
             location = node.find('Location')
@@ -682,7 +698,7 @@ class DASHStreamDRM(DASHStream):
                 log.warning('Found Location tag: %s', location.text)
                 parent = location.getparent()
                 parent.remove(location)
-        return MPD(node, **mpd_params)
+        return cls.__parser__(node, **mpd_params)
 
     @classmethod
     def parse_manifest(
@@ -753,6 +769,18 @@ class DASHStreamDRM(DASHStream):
                         raise PluginError(f"{source} is protected by DRM but no key given")
                     else:
                         log.debug(f"{source} is protected by DRM")
+
+                if rep.encrypted:
+                    mime_subtype = rep.mimeType.partition("/")[2].lower()
+                    if mime_subtype not in cls.FFMPEG_SUPPORTED_DECRYPTION_MIME_SUBTYPES:
+                        log.debug(
+                            "Ignoring encrypted representation %s (%s): "
+                            "FFmpeg does not support decryption of this container format",
+                            rep.ident,
+                            rep.mimeType,
+                        )
+                        continue
+
                 if rep.mimeType.startswith("video"):
                     video.append(rep)
                 elif rep.mimeType.startswith("audio"):  # pragma: no branch
@@ -1051,6 +1079,16 @@ class DASHStreamDRM(DASHStream):
         return scheme, kid
 
     @staticmethod
+    def _ffmpeg_language(lang: str | None) -> str | None:
+        """The ISO 639-2 code for FFmpeg, whose mpegts muxer leaves out other codes."""
+        if not lang:
+            return lang
+        with suppress(LookupError):
+            language = Language.get(lang.split("-")[0])
+            return language.bibliographic or language.alpha3
+        return lang
+
+    @staticmethod
     def _extract_kid_from_pssh_box(data: bytes) -> str | None:
         pssh = data.find(b"pssh")
 
@@ -1109,7 +1147,7 @@ class DASHStreamDRM(DASHStream):
                 log.debug(f"Opening DASH reader for: {rep_audio.ident!r} - {rep_audio.mimeType}")
                 audio.open()
                 fds.append(audio)
-                metadata["s:a:{0}".format(i)] = ["language={0}".format(rep_audio.lang), "title=\"{0}\"".format(rep_audio.lang)]
+                metadata["s:a:{0}".format(i)] = ["language={0}".format(self._ffmpeg_language(rep_audio.lang)), "title=\"{0}\"".format(rep_audio.lang)]
             maps.extend(f"{i}:a" for i in range(next_map, next_map + len(rep_audios)))
             next_map = len(rep_audios) + 1
 
@@ -1122,7 +1160,7 @@ class DASHStreamDRM(DASHStream):
                 log.debug(f"Opening DASH reader for: {rep_subtitle.ident!r} - {rep_subtitle.mimeType}")
                 subtitle.open()
                 fds.append(subtitle)
-                metadata["s:s:{0}".format(_)] = ["language={0}".format(rep_subtitle.lang), "title=\"{0}\"".format(rep_subtitle.lang)]
+                metadata["s:s:{0}".format(_)] = ["language={0}".format(self._ffmpeg_language(rep_subtitle.lang)), "title=\"{0}\"".format(rep_subtitle.lang)]
             maps.extend(f"{_}:s" for _ in range(next_map, next_map + len(rep_subtitles)))
 
         keys = self._resolve_decryption_keys(fds)
