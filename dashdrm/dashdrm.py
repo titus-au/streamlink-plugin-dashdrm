@@ -251,7 +251,6 @@ class FFMPEGMuxerDRM(FFMPEGMuxer):
                     if key is not None:
                         self._cmd.extend(["-decryption_key", key])
                     k += 1
-                self._cmd.extend(['-thread_queue_size', '4096'])
                 self._cmd.extend([cmd, _])
             elif subtitles and cmd == "-c:a":
                 _ = old_cmd.pop(0)
